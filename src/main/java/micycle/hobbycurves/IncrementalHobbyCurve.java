@@ -59,22 +59,21 @@ public class IncrementalHobbyCurve implements IHobbyCurve {
 	 * 
 	 * @return The Bezier curve created using the point, or null if there are less
 	 *         than 3 points in the list.
+	 * @throws IllegalArgumentException if the point coincides with the previous
+	 *                                  knot (the curve is left unchanged)
 	 */
 	public double[] addKnot(double[] point) { // return bezier made by this point
+		if (!points.isEmpty() && dist(points.get(points.size() - 1), point) == 0) {
+			throw new IllegalArgumentException("Consecutive knots must have distinct coordinates.");
+		}
+		point = point.clone(); // the caller may reuse its array
 		points.add(point);
 		if (points.size() < 3) {
 			return null;
 		}
-		HobbyResult h;
-		if (points.size() == 3) {
-			double[] pA = points.get(0);
-			double[] pB = points.get(1);
-			h = quickHobby(pA, pB, point, thLast);
-		} else {
-			double[] pA = points.get(points.size() - 3);
-			double[] pB = points.get(points.size() - 2);
-			h = quickHobby(pA, pB, point, thLast);
-		}
+		double[] pA = points.get(points.size() - 3);
+		double[] pB = points.get(points.size() - 2);
+		HobbyResult h = quickHobby(pA, pB, point, thLast);
 
 		double[] bezier = flatten(h.a); // keep first curve only
 		beziers.add(bezier);
@@ -87,7 +86,7 @@ public class IncrementalHobbyCurve implements IHobbyCurve {
 		if (points.size() < 3) {
 			return new double[0][0];
 		}
-		final double[][] bezierParams = new double[beziers.size() + 1][8];
+		final double[][] bezierParams = new double[beziers.size() + 1][];
 		beziers.toArray(bezierParams);
 		bezierParams[bezierParams.length - 1] = lastBezier; // append last bezier
 		return bezierParams;
@@ -115,9 +114,7 @@ public class IncrementalHobbyCurve implements IHobbyCurve {
 	private static HobbyResult quickHobby(double[] a, double[] b, double[] c, double tha) {
 		double da = dist(b, a);
 		double db = dist(c, b);
-		double wa = vecAng(b, a);
-		double wb = vecAng(c, b);
-		double psi = wb - wa;
+		double psi = turningAngle(a, b, c);
 		double thb, phb, phc;
 		if (!Double.isNaN(tha)) {
 			thb = -(2 * psi + tha) * db / (2 * db + da);
@@ -161,10 +158,13 @@ public class IncrementalHobbyCurve implements IHobbyCurve {
 		return Math.sqrt(dx * dx + dy * dy);
 	}
 
-	private static double vecAng(double[] a, double[] b) {
-		double x = b[0] - a[0];
-		double y = b[1] - a[1];
-		return Math.atan2(y, x);
+	/** Signed angle (within [-PI, PI]) between the directions a->b and b->c. */
+	private static double turningAngle(double[] a, double[] b, double[] c) {
+		double abx = b[0] - a[0];
+		double aby = b[1] - a[1];
+		double bcx = c[0] - b[0];
+		double bcy = c[1] - b[1];
+		return Math.atan2(abx * bcy - aby * bcx, abx * bcx + aby * bcy);
 	}
 
 	static class HobbyResult {

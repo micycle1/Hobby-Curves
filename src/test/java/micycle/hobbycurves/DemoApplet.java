@@ -76,7 +76,10 @@ public class DemoApplet extends PApplet {
 
 	@Override
 	public void mouseClicked() {
-		points.add(new double[] { mouseX, mouseY });
+		double[] last = points.get(points.size() - 1);
+		if (last[0] != mouseX || last[1] != mouseY) { // consecutive knots must be distinct
+			points.add(new double[] { mouseX, mouseY });
+		}
 	}
 
 	@Override

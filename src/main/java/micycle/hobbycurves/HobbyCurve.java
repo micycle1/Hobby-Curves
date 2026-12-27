@@ -1,6 +1,7 @@
 package micycle.hobbycurves;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import micycle.hobbycurves.Knot.Coordinate;
@@ -33,9 +34,11 @@ public class HobbyCurve implements IHobbyCurve {
 	 * @param inputKnots a 2D array of [x, y] coordinates of the data knots that the
 	 *                   curve should pass through.
 	 * @param tension    a parameter that controls the tension of the curve's
-	 *                   "knots". A value of 1 is a good starting point.
+	 *                   "knots". Must be positive and finite; a value of 1 is a
+	 *                   good starting point.
 	 * @param closed     a boolean value indicating whether the curve should form a
-	 *                   closed loop, joining the first and last knots
+	 *                   closed loop, joining the first and last knots (in which
+	 *                   case the first knot should not be repeated at the end)
 	 * @param beginCurl  a value that controls the amount of curl at the start of
 	 *                   the curve (the angle of incoming bezier originating at the
 	 *                   starting point). Accepts any value, but should generally be
@@ -46,20 +49,12 @@ public class HobbyCurve implements IHobbyCurve {
 	 *                   final point). Accepts any value, but should generally be
 	 *                   positive; a value of 1 is a good starting point. This value
 	 *                   is only effective if the curve is unclosed.
+	 * @throws IllegalArgumentException if there are fewer than two knots, if
+	 *                                  consecutive knots coincide, or if a tension
+	 *                                  is not positive and finite
 	 */
 	public HobbyCurve(double[][] inputKnots, double tension, boolean closed, double beginCurl, double endCurl) {
-		if (inputKnots.length < 2) {
-			throw new IllegalArgumentException("Hobby Algorithm needs more than two knots");
-		}
-		this.knots = new ArrayList<>(inputKnots.length);
-		for (double[] point : inputKnots) {
-			Knot knot = new Knot(new Coordinate(point[0], point[1]), 1.0 / tension, 1.0 / tension);
-			knots.add(knot);
-		}
-		this.closed = closed;
-		this.beginCurl = beginCurl;
-		this.endCurl = endCurl;
-		this.numPoints = knots.size();
+		this(inputKnots, uniformTensions(inputKnots.length, tension), closed, beginCurl, endCurl);
 	}
 
 	/**
@@ -69,10 +64,12 @@ public class HobbyCurve implements IHobbyCurve {
 	 * @param inputKnots a 2D array of [x, y] coordinates of the data knots that the
 	 *                   curve should pass through.
 	 * @param tensions   a list of tension parameters that control the tension of
-	 *                   the curve at each corresponding knots. A value of 1 is a
-	 *                   good starting point.
+	 *                   the curve at each corresponding knots. Each must be
+	 *                   positive and finite; a value of 1 is a good starting
+	 *                   point.
 	 * @param closed     a boolean value indicating whether the curve should form a
-	 *                   closed loop, joining the first and last knots
+	 *                   closed loop, joining the first and last knots (in which
+	 *                   case the first knot should not be repeated at the end)
 	 * @param beginCurl  a value that controls the amount of curl at the start of
 	 *                   the curve (the angle of incoming bezier originating at the
 	 *                   starting point). Accepts any value, but should generally be
@@ -83,10 +80,13 @@ public class HobbyCurve implements IHobbyCurve {
 	 *                   final point). Accepts any value, but should generally be
 	 *                   positive; a value of 1 is a good starting point. This value
 	 *                   is only effective if the curve is unclosed.
+	 * @throws IllegalArgumentException if there are fewer than two knots, if
+	 *                                  consecutive knots coincide, or if a tension
+	 *                                  is not positive and finite
 	 */
 	public HobbyCurve(double[][] inputKnots, double[] tensions, boolean closed, double beginCurl, double endCurl) {
 		if (inputKnots.length < 2) {
-			throw new IllegalArgumentException("Hobby Algorithm needs more than two knots");
+			throw new IllegalArgumentException("Hobby Algorithm needs at least two knots");
 		}
 		if (inputKnots.length != tensions.length) {
 			throw new IllegalArgumentException("Points and tensions arrays are different sizes. They should be equal.");
@@ -95,6 +95,9 @@ public class HobbyCurve implements IHobbyCurve {
 		for (int i = 0; i < inputKnots.length; i++) {
 			double[] point = inputKnots[i];
 			double tension = tensions[i];
+			if (!Double.isFinite(tension) || tension <= 0) {
+				throw new IllegalArgumentException("Tension must be positive and finite, but was " + tension + " at knot " + i + ".");
+			}
 			Knot knot = new Knot(new Coordinate(point[0], point[1]), 1.0 / tension, 1.0 / tension);
 			knots.add(knot);
 		}
@@ -102,11 +105,24 @@ public class HobbyCurve implements IHobbyCurve {
 		this.beginCurl = beginCurl;
 		this.endCurl = endCurl;
 		this.numPoints = knots.size();
+		calculateDVals();
 	}
 
+	private static double[] uniformTensions(int n, double tension) {
+		double[] tensions = new double[n];
+		Arrays.fill(tensions, tension);
+		return tensions;
+	}
+
+	/**
+	 * {@inheritDoc}
+	 * 
+	 * @throws ArithmeticException if the given combination of tensions and curls
+	 *                             does not define a unique curve
+	 */
+	@Override
 	public double[][] getBeziers() {
 		if (bezierParams == null) {
-			calculateDVals();
 			calculatePsiVals();
 			calculateThetaVals();
 			calculatePhiVals();
@@ -116,15 +132,20 @@ public class HobbyCurve implements IHobbyCurve {
 	}
 
 	/**
-	 * Calculates the pairwise distances between the knots.
+	 * Calculates the pairwise distances between the knots, rejecting consecutive
+	 * knots that coincide (the direction between them is undefined).
 	 */
 	private void calculateDVals() {
 		// Skip last point if path is open
 		int end = closed ? numPoints : numPoints - 1;
 		for (int i = 0; i < end; i++) {
 			Knot a = knots.get(i);
-			Knot b = knots.get((i + 1) % numPoints);
+			int j = (i + 1) % numPoints;
+			Knot b = knots.get(j);
 			a.distance = a.c.dist(b.c);
+			if (a.distance == 0) {
+				throw new IllegalArgumentException("Consecutive knots must have distinct coordinates, but knots " + i + " and " + j + " coincide.");
+			}
 			a.deltaX = b.c.x - a.c.x;
 			a.deltaY = b.c.y - a.c.y;
 		}
@@ -149,6 +170,14 @@ public class HobbyCurve implements IHobbyCurve {
 
 	/** Original Hobby algorithm, but with O(n) linear solver. */
 	private void calculateThetaVals() {
+
+		if (!closed && numPoints == 2) {
+			// A straight line. The general system can be singular here (as it is for the
+			// default tension and curls).
+			knots.get(0).theta = 0;
+			knots.get(1).theta = 0;
+			return;
+		}
 
 		final int n = numPoints;
 		final boolean cyc = closed;
@@ -205,61 +234,95 @@ public class HobbyCurve implements IHobbyCurve {
 	}
 
 	/**
-	 * /** Solve a×x = d where 'a' is tridiagonal (open curve).
+	 * Solves the tridiagonal system <code>Ax = rhs</code> in O(n) time, using
+	 * Gaussian elimination with partial pivoting. The arguments are not modified;
+	 * <code>low[0]</code> and <code>up[n - 1]</code> are ignored.
 	 */
 	private static double[] solveTri(double[] low, double[] diag, double[] up, double[] rhs) {
 
-		int n = diag.length;
+		final int n = diag.length;
+		final double[] d = diag.clone();
+		final double[] u1 = up.clone(); // first superdiagonal
+		final double[] u2 = new double[n]; // second superdiagonal (filled in by row swaps)
+		final double[] x = rhs.clone();
 
 		// Forward sweep -------------------------------------------------
-		for (int i = 1; i < n; i++) {
-			double m = low[i] / diag[i - 1];
-			diag[i] -= m * up[i - 1];
-			rhs[i] -= m * rhs[i - 1];
+		for (int i = 0; i < n - 1; i++) {
+			final double l = low[i + 1];
+			if (Math.abs(d[i]) >= Math.abs(l)) {
+				final double m = l / nonZero(d[i]);
+				d[i + 1] -= m * u1[i];
+				x[i + 1] -= m * x[i];
+			} else { // swap rows i and i+1, then eliminate
+				final double m = d[i] / l;
+				final double dNext = d[i + 1];
+				final double xi = x[i];
+				d[i] = l;
+				d[i + 1] = u1[i] - m * dNext;
+				u1[i] = dNext;
+				if (i < n - 2) {
+					u2[i] = u1[i + 1];
+					u1[i + 1] *= -m;
+				}
+				x[i] = x[i + 1];
+				x[i + 1] = xi - m * x[i];
+			}
 		}
 
 		// Back substitution --------------------------------------------
-		double[] x = new double[n];
-		x[n - 1] = rhs[n - 1] / diag[n - 1];
-
-		for (int i = n - 2; i >= 0; i--) {
-			x[i] = (rhs[i] - up[i] * x[i + 1]) / diag[i];
+		x[n - 1] /= nonZero(d[n - 1]);
+		x[n - 2] = (x[n - 2] - u1[n - 2] * x[n - 1]) / d[n - 2];
+		for (int i = n - 3; i >= 0; i--) {
+			x[i] = (x[i] - u1[i] * x[i + 1] - u2[i] * x[i + 2]) / d[i];
 		}
 		return x;
 	}
 
-	/** Solve cyclic tridiagonal system (closed curve). */
+	/**
+	 * Solves the cyclic tridiagonal system (closed curve), in which
+	 * <code>low[0]</code> is the top-right corner of the matrix and
+	 * <code>up[n - 1]</code> is the bottom-left corner. The arguments are not
+	 * modified.
+	 */
 	private static double[] solveCyclic(double[] low, double[] diag, double[] up, double[] rhs) {
 
-		int n = diag.length;
+		final int n = diag.length;
+		final double topRight = low[0];
+		final double bottomLeft = up[n - 1];
+
+		// Split the matrix into (tridiagonal + u*v'), where
+		// u = [gamma, 0, 0, ..., bottomLeft] and v = [1, 0, 0, ..., topRight / gamma]
+		final double gamma = diag[0] != 0 ? -diag[0] : -topRight; // must be non-zero
+		final double vLast = topRight / gamma;
 		double[] u = new double[n];
-		double[] v = new double[n];
-
-		// u = [gamma, 0, 0, …, beta]
-		double gamma = -diag[0]; // any non–zero number is fine
 		u[0] = gamma;
-		u[n - 1] = low[0];
-
-		v[0] = 1.0;
-		v[n - 1] = up[n - 1] / gamma;
+		u[n - 1] = bottomLeft;
 
 		// Modify first and last diagonal entries
 		double[] diag2 = diag.clone();
 		diag2[0] -= gamma;
-		diag2[n - 1] -= up[n - 1] * low[0] / gamma;
+		diag2[n - 1] -= bottomLeft * vLast;
 
 		// Solve two ordinary tridiagonal systems
-		double[] y = solveTri(low, diag2, up, rhs.clone());
+		double[] y = solveTri(low, diag2, up, rhs);
 		double[] z = solveTri(low, diag2, up, u);
 
-		// Combine with Sherman–Morrison
-		double fact = (y[0] + up[n - 1] * y[n - 1] / gamma) / (1.0 + v[0] + up[n - 1] * z[n - 1] / gamma);
+		// Combine with Sherman-Morrison: x = y - z * (v'y) / (1 + v'z)
+		final double fact = (y[0] + vLast * y[n - 1]) / nonZero(1 + z[0] + vLast * z[n - 1]);
 
 		double[] x = new double[n];
 		for (int i = 0; i < n; i++) {
 			x[i] = y[i] - fact * z[i];
 		}
 		return x;
+	}
+
+	/** Guards a divisor that is zero (or NaN) only if the system is singular. */
+	private static double nonZero(double divisor) {
+		if (divisor == 0 || Double.isNaN(divisor)) {
+			throw new ArithmeticException("The given tensions and curls do not define a unique curve.");
+		}
+		return divisor;
 	}
 
 	/**
