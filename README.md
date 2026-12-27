@@ -37,7 +37,7 @@ points[2] = new double[] { 20.0, 0.0 };
 points[3] = new double[] { 10.0, -10.0 };
 
 double tension = 1;
-double closed = true;
+boolean closed = true;
 double beginCurl = 1;
 double endCurl = 1;
 
