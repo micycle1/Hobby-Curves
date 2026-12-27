@@ -21,6 +21,13 @@ class Knot {
 	double phi = 0.0;
 	/** Curve <b>turning</b> angle (radians) at this knot. */
 	double psi = 0.0;
+	/*
+	 * Sines and cosines of the angles above, stored because each is needed by both
+	 * of the segments that meet at this knot.
+	 */
+	double sinTheta = 0.0, cosTheta = 1.0;
+	double sinPhi = 0.0, cosPhi = 1.0;
+	double sinPsi = 0.0, cosPsi = 1.0;
 
 	Knot(Coordinate complex, double alpha, double beta) {
 		this.c = complex;

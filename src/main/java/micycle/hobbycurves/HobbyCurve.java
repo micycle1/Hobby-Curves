@@ -21,6 +21,10 @@ public class HobbyCurve implements IHobbyCurve {
 
 	// based on https://github.com/ltrujello/Hobby_Curve_Algorithm/
 
+	private static final double SQRT_2 = Math.sqrt(2);
+	private static final double VELOCITY_A = (Math.sqrt(5) - 1) / 2;
+	private static final double VELOCITY_B = (3 - Math.sqrt(5)) / 2;
+
 	private List<Knot> knots;
 	private double[][] bezierParams;
 	private final boolean closed;
@@ -164,7 +168,9 @@ public class HobbyCurve implements IHobbyCurve {
 			double sin = prevKnot.deltaY / prevKnot.distance;
 			double cos = prevKnot.deltaX / prevKnot.distance;
 
-			knot.psi = Math.atan2(knot.deltaY * cos - knot.deltaX * sin, knot.deltaX * cos + knot.deltaY * sin);
+			knot.sinPsi = (knot.deltaY * cos - knot.deltaX * sin) / knot.distance;
+			knot.cosPsi = (knot.deltaX * cos + knot.deltaY * sin) / knot.distance;
+			knot.psi = Math.atan2(knot.sinPsi, knot.cosPsi);
 		}
 	}
 
@@ -173,9 +179,7 @@ public class HobbyCurve implements IHobbyCurve {
 
 		if (!closed && numPoints == 2) {
 			// A straight line. The general system can be singular here (as it is for the
-			// default tension and curls).
-			knots.get(0).theta = 0;
-			knots.get(1).theta = 0;
+			// default tension and curls), so leave each theta at 0.
 			return;
 		}
 
@@ -225,66 +229,82 @@ public class HobbyCurve implements IHobbyCurve {
 			// rhs[n-1] is already 0
 		}
 
-		// solve
-		double[] theta = cyc ? solveCyclic(low, diag, up, rhs) : solveTri(low, diag, up, rhs);
+		// solve (in place: rhs becomes theta)
+		if (cyc) {
+			solveCyclic(low, diag, up, rhs);
+		} else {
+			solveTri(low, diag, up, rhs);
+		}
 
 		for (int i = 0; i < n; i++) {
-			knots.get(i).theta = theta[i];
+			Knot knot = knots.get(i);
+			knot.theta = rhs[i];
+			knot.sinTheta = Math.sin(knot.theta);
+			knot.cosTheta = Math.cos(knot.theta);
 		}
 	}
 
 	/**
-	 * Solves the tridiagonal system <code>Ax = rhs</code> in O(n) time, using
-	 * Gaussian elimination with partial pivoting. The arguments are not modified;
-	 * <code>low[0]</code> and <code>up[n - 1]</code> are ignored.
+	 * Solves the tridiagonal system <code>Ax = b</code> in O(n) time, using Gaussian
+	 * elimination with partial pivoting. <code>low[0]</code> and
+	 * <code>up[n - 1]</code> are ignored.
+	 * <p>
+	 * This works <b>in place</b>: each right-hand side is overwritten with its
+	 * solution, and <code>diag</code> and <code>up</code> are destroyed. To solve
+	 * for several right-hand sides, pass them all to a single call.
 	 */
-	private static double[] solveTri(double[] low, double[] diag, double[] up, double[] rhs) {
+	private static void solveTri(double[] low, double[] diag, double[] up, double[]... rhs) {
 
 		final int n = diag.length;
-		final double[] d = diag.clone();
-		final double[] u1 = up.clone(); // first superdiagonal
-		final double[] u2 = new double[n]; // second superdiagonal (filled in by row swaps)
-		final double[] x = rhs.clone();
+		final double[] up2 = new double[n]; // second superdiagonal (filled in by row swaps)
 
 		// Forward sweep -------------------------------------------------
 		for (int i = 0; i < n - 1; i++) {
 			final double l = low[i + 1];
-			if (Math.abs(d[i]) >= Math.abs(l)) {
-				final double m = l / nonZero(d[i]);
-				d[i + 1] -= m * u1[i];
-				x[i + 1] -= m * x[i];
-			} else { // swap rows i and i+1, then eliminate
-				final double m = d[i] / l;
-				final double dNext = d[i + 1];
-				final double xi = x[i];
-				d[i] = l;
-				d[i + 1] = u1[i] - m * dNext;
-				u1[i] = dNext;
-				if (i < n - 2) {
-					u2[i] = u1[i + 1];
-					u1[i + 1] *= -m;
+			if (Math.abs(diag[i]) >= Math.abs(l)) {
+				final double m = l / nonZero(diag[i]);
+				diag[i + 1] -= m * up[i];
+				for (double[] x : rhs) {
+					x[i + 1] -= m * x[i];
 				}
-				x[i] = x[i + 1];
-				x[i + 1] = xi - m * x[i];
+			} else { // swap rows i and i+1, then eliminate
+				final double m = diag[i] / l;
+				final double dNext = diag[i + 1];
+				diag[i] = l;
+				diag[i + 1] = up[i] - m * dNext;
+				up[i] = dNext;
+				if (i < n - 2) {
+					up2[i] = up[i + 1];
+					up[i + 1] *= -m;
+				}
+				for (double[] x : rhs) {
+					final double xi = x[i];
+					x[i] = x[i + 1];
+					x[i + 1] = xi - m * x[i];
+				}
 			}
 		}
+		nonZero(diag[n - 1]);
 
 		// Back substitution --------------------------------------------
-		x[n - 1] /= nonZero(d[n - 1]);
-		x[n - 2] = (x[n - 2] - u1[n - 2] * x[n - 1]) / d[n - 2];
-		for (int i = n - 3; i >= 0; i--) {
-			x[i] = (x[i] - u1[i] * x[i + 1] - u2[i] * x[i + 2]) / d[i];
+		for (double[] x : rhs) {
+			x[n - 1] /= diag[n - 1];
+			x[n - 2] = (x[n - 2] - up[n - 2] * x[n - 1]) / diag[n - 2];
+			for (int i = n - 3; i >= 0; i--) {
+				x[i] = (x[i] - up[i] * x[i + 1] - up2[i] * x[i + 2]) / diag[i];
+			}
 		}
-		return x;
 	}
 
 	/**
 	 * Solves the cyclic tridiagonal system (closed curve), in which
 	 * <code>low[0]</code> is the top-right corner of the matrix and
-	 * <code>up[n - 1]</code> is the bottom-left corner. The arguments are not
-	 * modified.
+	 * <code>up[n - 1]</code> is the bottom-left corner.
+	 * <p>
+	 * This works <b>in place</b>: <code>rhs</code> is overwritten with the solution,
+	 * and <code>diag</code> and <code>up</code> are destroyed.
 	 */
-	private static double[] solveCyclic(double[] low, double[] diag, double[] up, double[] rhs) {
+	private static void solveCyclic(double[] low, double[] diag, double[] up, double[] rhs) {
 
 		final int n = diag.length;
 		final double topRight = low[0];
@@ -299,22 +319,19 @@ public class HobbyCurve implements IHobbyCurve {
 		u[n - 1] = bottomLeft;
 
 		// Modify first and last diagonal entries
-		double[] diag2 = diag.clone();
-		diag2[0] -= gamma;
-		diag2[n - 1] -= bottomLeft * vLast;
+		diag[0] -= gamma;
+		diag[n - 1] -= bottomLeft * vLast;
 
-		// Solve two ordinary tridiagonal systems
-		double[] y = solveTri(low, diag2, up, rhs);
-		double[] z = solveTri(low, diag2, up, u);
+		// Solve for both right-hand sides in one elimination
+		solveTri(low, diag, up, rhs, u);
+		final double[] y = rhs;
+		final double[] z = u;
 
 		// Combine with Sherman-Morrison: x = y - z * (v'y) / (1 + v'z)
 		final double fact = (y[0] + vLast * y[n - 1]) / nonZero(1 + z[0] + vLast * z[n - 1]);
-
-		double[] x = new double[n];
 		for (int i = 0; i < n; i++) {
-			x[i] = y[i] - fact * z[i];
+			y[i] -= fact * z[i];
 		}
-		return x;
 	}
 
 	/** Guards a divisor that is zero (or NaN) only if the system is singular. */
@@ -327,11 +344,14 @@ public class HobbyCurve implements IHobbyCurve {
 
 	/**
 	 * Calculates the arrival angles (phi) values for each knot via the
-	 * relationship: <code>theta + phi + psi = 0</code>.
+	 * relationship: <code>theta + phi + psi = 0</code>. The sine and cosine of phi
+	 * follow from the angle addition formulae, without further trig calls.
 	 */
 	private void calculatePhiVals() {
 		for (Knot point : knots) {
 			point.phi = -(point.psi + point.theta);
+			point.sinPhi = -(point.sinPsi * point.cosTheta + point.cosPsi * point.sinTheta);
+			point.cosPhi = point.cosPsi * point.cosTheta - point.sinPsi * point.sinTheta;
 		}
 	}
 
@@ -341,11 +361,11 @@ public class HobbyCurve implements IHobbyCurve {
 		for (int i = 0; i < bezierParams.length; i++) {
 			final Knot a = knots.get(i);
 			final Knot b = knots.get((i + 1) % numPoints);
-			final double rho = a.alpha * velocity(a.theta, b.phi); // coefficient
-			final double sigma = b.beta * velocity(b.phi, a.theta); // coefficient
+			final double rho = a.alpha * velocity(a.sinTheta, a.cosTheta, b.sinPhi, b.cosPhi); // coefficient
+			final double sigma = b.beta * velocity(b.sinPhi, b.cosPhi, a.sinTheta, a.cosTheta); // coefficient
 
-			Coordinate cp1 = a.c.add(b.c.sub(a.c).mult(rho / 3).mult(new Coordinate(Math.cos(a.theta), Math.sin(a.theta))));
-			Coordinate cp2 = b.c.sub(b.c.sub(a.c).mult(sigma / 3).mult(new Coordinate(Math.cos(-b.phi), Math.sin(-b.phi))));
+			Coordinate cp1 = a.c.add(b.c.sub(a.c).mult(rho / 3).mult(new Coordinate(a.cosTheta, a.sinTheta)));
+			Coordinate cp2 = b.c.sub(b.c.sub(a.c).mult(sigma / 3).mult(new Coordinate(b.cosPhi, -b.sinPhi)));
 
 			int j = 0;
 			bezierParams[i][j++] = a.c.x;
@@ -360,13 +380,9 @@ public class HobbyCurve implements IHobbyCurve {
 	}
 
 	/** Metafont's velocity function. */
-	private static double velocity(final double theta, final double phi) {
-		final double sinTheta = Math.sin(theta);
-		final double sinPhi = Math.sin(phi);
-		final double cosTheta = Math.cos(theta);
-		final double cosPhi = Math.cos(phi);
-		double numerator = 2 + Math.sqrt(2) * (sinTheta - sinPhi / 16) * (sinPhi - sinTheta / 16) * (cosTheta - cosPhi);
-		double denominator = (1 + (Math.sqrt(5) - 1) / 2 * cosTheta + (3 - Math.sqrt(5)) / 2 * cosPhi);
+	private static double velocity(final double sinTheta, final double cosTheta, final double sinPhi, final double cosPhi) {
+		double numerator = 2 + SQRT_2 * (sinTheta - sinPhi / 16) * (sinPhi - sinTheta / 16) * (cosTheta - cosPhi);
+		double denominator = 1 + VELOCITY_A * cosTheta + VELOCITY_B * cosPhi;
 		return numerator / denominator;
 	}
 
