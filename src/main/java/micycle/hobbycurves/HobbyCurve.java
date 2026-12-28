@@ -380,7 +380,7 @@ public class HobbyCurve implements IHobbyCurve {
 	}
 
 	/** Metafont's velocity function. */
-	private static double velocity(final double sinTheta, final double cosTheta, final double sinPhi, final double cosPhi) {
+	static double velocity(final double sinTheta, final double cosTheta, final double sinPhi, final double cosPhi) {
 		double numerator = 2 + SQRT_2 * (sinTheta - sinPhi / 16) * (sinPhi - sinTheta / 16) * (cosTheta - cosPhi);
 		double denominator = 1 + VELOCITY_A * cosTheta + VELOCITY_B * cosPhi;
 		return numerator / denominator;
